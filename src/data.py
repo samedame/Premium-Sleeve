@@ -18,6 +18,7 @@ from . import tradier
 MAX_QUOTE_AGE_MIN = 30.0
 SOURCE_TRADIER = "tradier"
 SOURCE_YFINANCE = "yfinance"
+SOURCE_ALPACA = "alpaca-indicative"   # tradier.py's Alpaca fallback (2026-12-09): derived from OPRA, not exchange quotes
 DELAYED_LABEL = "DELAYED/UNVERIFIED"
 
 _RETRIES = 4
@@ -206,7 +207,7 @@ def tradier_put_quotes(options: list[dict], now: float | None = None) -> list[Op
             iv=iv,
             open_interest=int(_num(o.get("open_interest"))),
             age_min=None if age_s is None else age_s / 60.0,
-            source=SOURCE_TRADIER,
+            source=SOURCE_ALPACA if str(o.get("source", "")).startswith("alpaca") else SOURCE_TRADIER,
         ))
     return out
 
@@ -222,7 +223,7 @@ def quote_problem(q: OptionQuote, max_age_min: float = MAX_QUOTE_AGE_MIN) -> str
         return f"{q.strike:g}P has no bid (bid <= 0)"
     if q.ask <= 0:
         return f"{q.strike:g}P has no ask (ask <= 0)"
-    if q.source == SOURCE_TRADIER and q.age_min is not None and q.age_min > max_age_min:
+    if q.source in (SOURCE_TRADIER, SOURCE_ALPACA) and q.age_min is not None and q.age_min > max_age_min:
         return f"{q.strike:g}P quote is {q.age_min:.0f} min old (limit {max_age_min:.0f})"
     return None
 
@@ -235,6 +236,8 @@ def data_label(quotes: list[OptionQuote]) -> str:
         age_txt = f"; last trade on the oldest leg {max(ages):.0f} min ago" if ages else ""
         return f"yfinance {DELAYED_LABEL}: Tradier unavailable or not configured{age_txt}"
     age_txt = f", oldest leg quote {max(ages):.1f} min old" if ages else ""
+    if SOURCE_ALPACA in sources:
+        return f"Alpaca indicative quotes (derived from OPRA, not exchange quotes){age_txt}"
     return f"Tradier{age_txt}"
 
 
