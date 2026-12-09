@@ -212,6 +212,32 @@ def tradier_put_quotes(options: list[dict], now: float | None = None) -> list[Op
     return out
 
 
+def fill_open_interest_from_yf(ticker: str, expiry: dt.date, quotes: list[OptionQuote], fetch=None) -> int:
+    """Alpaca's free snapshots carry no open interest, and the selector rejects spreads under cfg.min_open_interest.
+    Copy each put's open interest from yfinance's chain for the same expiry. Returns how many legs were filled; on any
+    failure the legs keep 0, so the open-interest rule still rejects them (never a silent pass)."""
+    need = [q for q in quotes if q.source == SOURCE_ALPACA]
+    if not need:
+        return 0
+    try:
+        if fetch is None:
+            tk = yf.Ticker(ticker)
+            frame = _retry(lambda: tk.option_chain(expiry.isoformat()).puts, f"{ticker} {expiry} open interest")
+            oi = {round(float(k), 3): int(_num(v)) for k, v in zip(frame["strike"], frame["openInterest"])}
+        else:
+            oi = fetch(ticker, expiry)
+    except Exception as exc:  # noqa: BLE001
+        _log(f"{ticker} {expiry}: open interest unavailable from yfinance ({type(exc).__name__}); legs keep 0")
+        return 0
+    n = 0
+    for q in need:
+        v = oi.get(round(q.strike, 3))
+        if v is not None:
+            q.open_interest = int(v)
+            n += 1
+    return n
+
+
 def quote_problem(q: OptionQuote, max_age_min: float = MAX_QUOTE_AGE_MIN) -> str | None:
     """Why this leg quote cannot back an alert, or None if it can. Unknown age is not, by itself, a problem.
 
@@ -275,6 +301,7 @@ def put_chains(ticker: str, dte_min: int, dte_max: int) -> list[Chain]:
                     continue
                 quotes = [q for q in tradier_put_quotes(tradier.chain(ticker, raw, greeks=True))
                           if q.iv > 0 and q.strike > 0]
+                fill_open_interest_from_yf(ticker, expiry, quotes)
                 if quotes:
                     chains.append(Chain(expiry=expiry, dte=dte, puts=sorted(quotes, key=lambda q: q.strike),
                                         source=SOURCE_TRADIER))

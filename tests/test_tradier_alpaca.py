@@ -155,3 +155,21 @@ class SleeveLabels(unittest.TestCase):
         self.assertIn("min old", data.quote_problem(q[0]))
         self.assertTrue(data.data_label(q[:1]).startswith("Alpaca indicative quotes"))
         self.assertTrue(data.data_label(q[1:]).startswith("Tradier"))
+
+    def test_open_interest_is_filled_from_yfinance_for_alpaca_legs_only(self):
+        from src import data
+        qs = [data.OptionQuote(680, 1.0, 1.1, 0.2, 0, None, data.SOURCE_ALPACA),
+              data.OptionQuote(670, 0.8, 0.9, 0.2, 0, None, data.SOURCE_ALPACA),
+              data.OptionQuote(660, 0.6, 0.7, 0.2, 55, None, data.SOURCE_TRADIER)]
+        n = data.fill_open_interest_from_yf("SPY", dt.date(2026, 12, 31), qs, fetch=lambda t, e: {680.0: 1500})
+        self.assertEqual(n, 1)
+        self.assertEqual([q.open_interest for q in qs], [1500, 0, 55])
+
+    def test_open_interest_failure_leaves_zero(self):
+        from src import data
+        qs = [data.OptionQuote(680, 1.0, 1.1, 0.2, 0, None, data.SOURCE_ALPACA)]
+
+        def boom(t, e):
+            raise RuntimeError("yahoo down")
+        self.assertEqual(data.fill_open_interest_from_yf("SPY", dt.date(2026, 12, 31), qs, fetch=boom), 0)
+        self.assertEqual(qs[0].open_interest, 0)
