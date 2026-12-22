@@ -18,6 +18,7 @@ from . import tradier
 MAX_QUOTE_AGE_MIN = 30.0
 SOURCE_TRADIER = "tradier"
 SOURCE_YFINANCE = "yfinance"
+SOURCE_ALPACA = "alpaca-indicative"   # tradier.py's Alpaca fallback (2026-12-09): derived from OPRA, not exchange quotes
 DELAYED_LABEL = "DELAYED/UNVERIFIED"
 
 _RETRIES = 4
@@ -206,9 +207,35 @@ def tradier_put_quotes(options: list[dict], now: float | None = None) -> list[Op
             iv=iv,
             open_interest=int(_num(o.get("open_interest"))),
             age_min=None if age_s is None else age_s / 60.0,
-            source=SOURCE_TRADIER,
+            source=SOURCE_ALPACA if str(o.get("source", "")).startswith("alpaca") else SOURCE_TRADIER,
         ))
     return out
+
+
+def fill_open_interest_from_yf(ticker: str, expiry: dt.date, quotes: list[OptionQuote], fetch=None) -> int:
+    """Alpaca's free snapshots carry no open interest, and the selector rejects spreads under cfg.min_open_interest.
+    Copy each put's open interest from yfinance's chain for the same expiry. Returns how many legs were filled; on any
+    failure the legs keep 0, so the open-interest rule still rejects them (never a silent pass)."""
+    need = [q for q in quotes if q.source == SOURCE_ALPACA]
+    if not need:
+        return 0
+    try:
+        if fetch is None:
+            tk = yf.Ticker(ticker)
+            frame = _retry(lambda: tk.option_chain(expiry.isoformat()).puts, f"{ticker} {expiry} open interest")
+            oi = {round(float(k), 3): int(_num(v)) for k, v in zip(frame["strike"], frame["openInterest"])}
+        else:
+            oi = fetch(ticker, expiry)
+    except Exception as exc:  # noqa: BLE001
+        _log(f"{ticker} {expiry}: open interest unavailable from yfinance ({type(exc).__name__}); legs keep 0")
+        return 0
+    n = 0
+    for q in need:
+        v = oi.get(round(q.strike, 3))
+        if v is not None:
+            q.open_interest = int(v)
+            n += 1
+    return n
 
 
 def quote_problem(q: OptionQuote, max_age_min: float = MAX_QUOTE_AGE_MIN) -> str | None:
@@ -222,7 +249,7 @@ def quote_problem(q: OptionQuote, max_age_min: float = MAX_QUOTE_AGE_MIN) -> str
         return f"{q.strike:g}P has no bid (bid <= 0)"
     if q.ask <= 0:
         return f"{q.strike:g}P has no ask (ask <= 0)"
-    if q.source == SOURCE_TRADIER and q.age_min is not None and q.age_min > max_age_min:
+    if q.source in (SOURCE_TRADIER, SOURCE_ALPACA) and q.age_min is not None and q.age_min > max_age_min:
         return f"{q.strike:g}P quote is {q.age_min:.0f} min old (limit {max_age_min:.0f})"
     return None
 
@@ -235,6 +262,8 @@ def data_label(quotes: list[OptionQuote]) -> str:
         age_txt = f"; last trade on the oldest leg {max(ages):.0f} min ago" if ages else ""
         return f"yfinance {DELAYED_LABEL}: Tradier unavailable or not configured{age_txt}"
     age_txt = f", oldest leg quote {max(ages):.1f} min old" if ages else ""
+    if SOURCE_ALPACA in sources:
+        return f"Alpaca indicative quotes (derived from OPRA, not exchange quotes){age_txt}"
     return f"Tradier{age_txt}"
 
 
@@ -272,6 +301,7 @@ def put_chains(ticker: str, dte_min: int, dte_max: int) -> list[Chain]:
                     continue
                 quotes = [q for q in tradier_put_quotes(tradier.chain(ticker, raw, greeks=True))
                           if q.iv > 0 and q.strike > 0]
+                fill_open_interest_from_yf(ticker, expiry, quotes)
                 if quotes:
                     chains.append(Chain(expiry=expiry, dte=dte, puts=sorted(quotes, key=lambda q: q.strike),
                                         source=SOURCE_TRADIER))

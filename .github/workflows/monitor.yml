@@ -55,6 +55,8 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           # Tradier first; without these two the bot falls back to yfinance and labels every alert DELAYED/UNVERIFIED.
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
           TRADIER_API_KEY: ${{ secrets.TRADIER_API_KEY }}
           TRADIER_BASE_URL: ${{ secrets.TRADIER_BASE_URL }}
           ACCOUNT_CAPITAL_FOR_SIZING: ${{ vars.ACCOUNT_CAPITAL_FOR_SIZING || '1500' }}   # default 1500; a repo variable overrides it
